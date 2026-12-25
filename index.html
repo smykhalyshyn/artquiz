@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>АртКвіз — Артилерія РФ</title>
-<meta name="description" content="Перевірте, як добре ви знаєте артилерійські системи РФ. Запитання про модель, тип, калібр та дальність. Два режими й довідник з фото.">
+<meta name="description" content="Перевірте, як добре ви знаєте артилерійські системи РФ. Запитання про модель, тип, калібр та дальність. Запитання з фото та без них в одному раунді. Довідник систем.">
 <meta name="theme-color" content="#101310">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -219,6 +219,14 @@ dt,.line span{color:#bec6bd}dd{margin:0;text-align:right;font-weight:600}
  .question h1{text-wrap:balance}
 }
 
+.progress-row{min-height:34px}
+.progress-row .score{border:0;padding:0;gap:18px}
+@media(max-width:570px){
+ .progress-row{min-height:26px}
+ .progress-row .label{font-size:1.02rem}
+ .progress-row .score{font-size:.98rem;gap:14px}
+ .progress-row .score svg{width:18px;height:18px}
+}
 
 </style>
 </head>
@@ -335,7 +343,8 @@ function newDeck(types,n,first=false){
   while(deck.length<n){
     const avail=mix(types.filter(t=>buckets[t].length));
     if(!avail.length)break;
-    const lead=!deck.length?['model','code','group']:deck.length===types.length?['group']:[];
+    const lead=!deck.length?mix(['model','code','group']):deck.length===types.length?['group']:[];
+    if(first&&!deck.length)lead.sort((a,b)=>Number(b==='model')-Number(a==='model'));
     const order=[...lead.filter(t=>avail.includes(t)),...avail.filter(t=>!lead.includes(t))];
     if(order.length>1&&deck.length&&order[0]===deck.at(-1).t)[order[0],order[1]]=[order[1],order[0]];
     for(const t of order){
@@ -343,7 +352,15 @@ function newDeck(types,n,first=false){
       if(deck.length===n)break
     }
   }
-  return deck
+  return mixFormats(deck,first)
+}
+function mixFormats(deck,first=false){
+  const choices=[];
+  for(let i=0;i<deck.length;i+=2){
+    const lead=first&&i===0||Math.random()<.5;
+    choices.push(lead,!lead)
+  }
+  return deck.map((q,i)=>({...q,picture:choices[i]}))
 }
 
 
@@ -374,7 +391,8 @@ const main=$('#main'),modal=$('#modal');
 document.querySelectorAll('[data-icon]').forEach(i=>i.outerHTML=icon(i.dataset.icon));
 const storageKey='artquiz_ua_2';
 const blankStats=()=>({rounds:0,total:0,correct:0,skipped:0,topics:{},missed:[],history:[]});
-let state={pictures:true,sound:false,size:10,types:Object.keys(topics),stats:blankStats()};
+const defaultSize=20;
+let state={sound:false,size:defaultSize,types:Object.keys(topics),stats:blankStats(),defaultsVersion:2};
 let persisted=true;
 function migrate(old){
  const types=old.types.filter(t=>Object.hasOwn(topics,t));
@@ -409,12 +427,26 @@ try{
 }catch{persisted=false}
 function save(){try{localStorage.setItem(storageKey,JSON.stringify(state));persisted=true}catch{persisted=false}}
 let page='play',search='',audioCtx,settings;
+function updateDefaults(saved){
+ if(saved.defaultsVersion===2)return;
+ if(saved.size===10){
+   saved.size=defaultSize;
+   if(!saved.round?.review&&!saved.round?.record?.length)delete saved.round
+ }
+ saved.defaultsVersion=2
+}
+updateDefaults(state);
 let round=state.round;
 function start(deck,review=false){
- round=state.round={deck:deck||newDeck(state.types,state.size),idx:0,record:[],review,done:false,picks:[]};
+ round=state.round={deck:deck?mixFormats(deck):newDeck(state.types,state.size),idx:0,record:[],review,done:false,picks:[]};
  save()
 }
-if(!round?.deck?.length||!round.deck.every(validQuestion))start(newDeck(state.types,state.size,true));
+if(!round?.deck?.length||!round.deck.every(validQuestion)){
+  round=state.round={deck:newDeck(state.types,state.size,true),idx:0,record:[],review:false,done:false}
+}else if(round.deck.some(q=>typeof q.picture!=='boolean')){
+  round.deck=mixFormats(round.deck);
+}
+delete state.pictures;
 round.picks??=[];
 save();
 function tone(positive){
@@ -431,7 +463,6 @@ function tone(positive){
 function updateSound(){
  const b=$('#sound');b.setAttribute('aria-pressed',state.sound);b.title=state.sound?'Вимкнути звук':'Увімкнути звук';b.setAttribute('aria-label',b.title);b.innerHTML=icon(state.sound?'sound':'silent',21)
 }
-const switcher=()=>`<div class="mode" role="group" aria-label="Режим запитань"><button data-mode="1" aria-pressed="${state.pictures}">${icon('photo',18)}З фото</button><button data-mode="0" aria-pressed="${!state.pictures}">${icon('text',18)}Без фото</button></div>`;
 const pct=(n,total)=>total?Math.round(100*n/total)+'%':'—';
 const current=()=>round.deck[round.idx];
 const countRight=()=>round.record.filter(r=>r.ok).length;
@@ -440,7 +471,7 @@ function photo(s,alt){
  return `<figure class="photo" style="--pos:${shots[s.id]}"><img src="${photos[s.id]}" alt="${alt}"><div class="frame"></div><span class="tag">Артилерія РФ</span><button class="expand" data-enlarge="${s.id}" title="Збільшити фото" aria-label="Збільшити фото">${icon('zoom')}</button></figure>`
 }
 function prompt(q){
- const s=entries[q.id],t=q.t,p=state.pictures;
+ const s=entries[q.id],t=q.t,p=q.picture;
  if(t==='group'){
    const target=s.target?'самохідні':'буксировані';
    return `<div class="question"><h1 tabindex="-1">Які з цих систем ${target}?</h1><p class="subtitle">Позначте всі правильні відповіді й натисніть «Перевірити».</p></div>`
@@ -454,7 +485,7 @@ function prompt(q){
   max:'Яка максимальна дальність стрільби?'
  }[t];
  const sub=t==='max'?(p?name+' · ':'')+s.ammo:t==='model'&&p&&['h','i'].includes(s.id)?'Визначте гармату на передньому плані.':'';
- const text=`<div class="textcase"><div class="eyebrow">${icon('target',18)} Артилерія РФ · ${topics[t]}</div>${t==='model'?`<strong>${s.self?(s.kind==='міномет'?'Самохідний':'Самохідна'):'Буксирована'} ${s.kind}</strong><div class="badges"><span>Калібр ${s.cal} мм</span><span>Макс. дальність ${km(s.max)}</span></div>`:`<strong>${name}</strong>`}</div>`;
+ const text=`<div class="textcase"><div class="eyebrow">${icon('target',18)} Артилерія РФ · ${t==='model'?'За описом':topics[t]}</div>${t==='model'?`<strong>${s.self?(s.kind==='міномет'?'Самохідний':'Самохідна'):'Буксирована'} ${s.kind}</strong><div class="badges"><span>Калібр ${s.cal} мм</span><span>Макс. дальність ${km(s.max)}</span></div>`:`<strong>${name}</strong>`}</div>`;
  return (p?photo(s,t==='model'?'Фото артилерійської системи для розпізнавання':name):text)+`<div class="question"><h1 tabindex="-1">${heading}</h1>${sub?`<p class="subtitle">${sub}</p>`:''}</div>`
 }
 function option(q,r,c,i){
@@ -463,7 +494,7 @@ function option(q,r,c,i){
  const correct=group?s.correct.includes(c):q.answer===c;
  const status=!r?'':correct?'right':chosen?'wrong':'';
  const mark=status?icon(correct?'check':'x',22):group&&chosen?icon('tick',16):'';
- const showImg=group&&state.pictures;
+ const showImg=group&&q.picture;
  const member=group?s.members.find(o=>o.name===c):null;
  const img=showImg?`<img class="pick-photo" src="${photos[member.id]}" style="object-position:center ${shots[member.id]}" alt="">`:'';
  const text=r&&group?`<small class="classification">${member.type}${correct&&!chosen?' · не вибрано':''}</small>`:'';
@@ -481,8 +512,8 @@ function quiz(){
  const skip=`<button class="link" data-act="skip">Пропустити ${icon('skip',17)}</button>`;
  const check=`<button class="action" data-act="check" ${round.picks.length?'':'disabled'}>Перевірити</button>`;
  const foot=r?`<div class="feedback" role="status"><b class="${r.ok?'ok':'no'}">${r.ok?'Правильно!':r.choice===null?'Пропущено.':'Помилка.'}</b> ${q.t==='code'?byId[q.id].name:q.answer} ${info}</div><button id="next" class="action" data-act="next">${idx+1===n?'Результат':'Далі'}</button>`:hint+skip+(group?check:'');
- main.innerHTML=`<div class="row"><div class="counts"><div class="label">${round.review?'Повтор':'Питання'} ${idx+1} <small>з ${n}</small></div>${score}</div>${switcher()}</div>
- <div class="segments ${n>20?'long':''}" aria-hidden="true">${progress}</div>${prompt(q)}<div class="options ${group?'multi':''} ${group&&state.pictures?'visual':''}">${opts}</div><div class="controls">${foot}</div>`
+ main.innerHTML=`<div class="row progress-row"><div class="label">${round.review?'Повтор':'Питання'} ${idx+1} <small>з ${n}</small></div>${score}</div>
+ <div class="segments ${n>20?'long':''}" aria-hidden="true">${progress}</div>${prompt(q)}<div class="options ${group?'multi':''} ${group&&q.picture?'visual':''}">${opts}</div><div class="controls">${foot}</div>`
 }
 function answer(i){
  if(round.done||round.record[round.idx])return;
@@ -542,7 +573,7 @@ function stats(){
  <div class="stats-actions">${s.missed.length?`<button class="action" data-act="missed">Повторити помилки (${s.missed.length})</button>`:`<button class="action" data-page="play">До квізу</button>`} ${s.total?'<button class="link" data-act="reset">Очистити статистику</button>':''}</div>`
 }
 function guide(){
- main.innerHTML=`<div class="row"><h1 tabindex="-1">Довідник</h1>${switcher()}</div>
+ main.innerHTML=`<h1 tabindex="-1">Довідник</h1>
  <p class="subtitle">Артилерія РФ · ${systems.length} систем</p>
  <div class="subhead"><label class="search">${icon('search')}<input id="search" aria-label="Знайти систему" type="search" placeholder="Пошук системи" autocomplete="off"></label><button class="link" data-act="about">Про дані та фото</button></div>
  <div class="cards"></div>`;
@@ -551,7 +582,7 @@ function guide(){
 const norm=str=>str.toLowerCase().replace(/[^\p{L}\d]/gu,'').replace(/[acmkb]/g,c=>({a:'а',c:'с',m:'м',k:'к',b:'б'})[c]).replace(/s/g,'с').replace(/d/g,'д');
 function cards(){
  const list=systems.filter(s=>norm(s.name+' '+s.type+' '+s.kind+' '+s.cal+' мм').includes(norm(search)));
- $('.cards').innerHTML=list.map(s=>`<button class="card" data-info="${s.id}">${state.pictures?`<img src="${photos[s.id]}" style="object-position:center ${shots[s.id]}" alt="">`:''}<span><b>${s.name}</b><small>${s.cal} мм · ${s.type}</small></span></button>`).join('')||'<p class="note">Збігів немає. Спробуйте назву або калібр.</p>'
+ $('.cards').innerHTML=list.map(s=>`<button class="card" data-info="${s.id}"><img src="${photos[s.id]}" style="object-position:center ${shots[s.id]}" alt=""><span><b>${s.name}</b><small>${s.cal} мм · ${s.type}</small></span></button>`).join('')||'<p class="note">Збігів немає. Спробуйте назву або калібр.</p>'
 }
 function dialog(title,html,zoom=false){
  if(modal.open)modal.close();
@@ -570,7 +601,7 @@ function explainGroup(g){
 }
 function details(s){
  const refs=s.refs.map(ref=>{const [k,path]=ref.split(':'),[title,base]=sources[k];return link(base+path,title+(k==='kh'?' · с. '+path:''))});
- dialog(s.name,`${state.pictures?`<img class="detailpic" src="${photos[s.id]}" alt="${s.name}">`:''}
+ dialog(s.name,`<img class="detailpic" src="${photos[s.id]}" alt="${s.name}">
  <dl>${[['Клас',s.kind],['Тип',s.type],['Калібр',value(s,'cal')],['Мін. дальність',s.min==null?'Немає даних':km(s.min)],['Макс. дальність',km(s.max)]].map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
  <p class="note">Максимум для боєприпасу «${s.ammo.toLowerCase()}». ${s.min==null?'Однозначного мінімуму в обраних джерелах немає.':s.id==='c'?'Мінімум узято з таблиці 1.54 ХНУПС, максимум для звичайного снаряда — з WeaponSystems.net.':s.id==='d'?'Мінімум наведено за другим джерелом.':''}</p>
  <div class="sources">Джерела · ${refs.join(' · ')}<p>Фото · ${credit(s)}</p></div>`)
@@ -618,7 +649,6 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return;
  const d=b.dataset;
  if(d.page)return go(d.page);
- if(d.mode!=null){state.pictures=d.mode==='1';save();page==='play'?quiz():guide();return}
  if(d.pick!=null)return answer(+d.pick);
  if(d.set)return explainGroup(entries[d.set]);
  if(d.info)return details(byId[d.info]);
